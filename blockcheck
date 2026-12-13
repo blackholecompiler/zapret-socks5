@@ -1,0 +1,18 @@
+#!/bin/sh
+
+# blockcheck.sh requires all DPI bypass processes to be stopped,
+# so stop zapret before testing and restore it afterwards.
+# usage : docker compose exec zapret-socks5 blockcheck [blockcheck args]
+
+ZAPRET=/opt/zapret
+
+echo "[blockcheck] stopping zapret ..."
+"$ZAPRET/init.d/sysv/zapret" stop || true
+
+"$ZAPRET/blockcheck.sh" "$@"
+rc=$?
+
+echo "[blockcheck] restarting zapret ..."
+"$ZAPRET/init.d/sysv/zapret" start || true
+
+exit $rc
