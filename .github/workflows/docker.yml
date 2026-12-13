@@ -132,6 +132,29 @@ jobs:
 
           docker rm -f test-auth
 
+      - name: smoke test (UDP relay over TCP)
+        run: |
+          set -e
+          docker run -d --name test-udp --cap-add NET_ADMIN -p 127.0.0.1:1082:1080 zapret-socks5:test
+          for i in $(seq 1 30); do
+            docker exec test-udp nc -z 127.0.0.1 1080 && break
+            sleep 1
+          done
+          docker exec test-udp nc -z 127.0.0.1 1080
+
+          # gost client relays local UDP 15353 over the SOCKS5 TCP connection
+          # to the container, which sends it to the echo server on this host
+          GW=$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')
+          curl -fsSL -o gost.tgz "https://github.com/go-gost/gost/releases/download/v3.3.3/gost_3.3.3_linux_amd64.tar.gz"
+          tar xzf gost.tgz gost
+          ./gost -L "udp://127.0.0.1:15353/${GW}:9999" -F "socks5://127.0.0.1:1082" >/dev/null 2>&1 &
+          GOST_PID=$!
+          sleep 1
+          python3 .github/scripts/udp_check.py
+          kill $GOST_PID
+
+          docker rm -f test-udp
+
       - name: container logs
         if: failure()
         run: |

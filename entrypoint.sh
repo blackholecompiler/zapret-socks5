@@ -27,14 +27,18 @@ cleanup() {
 
 trap cleanup TERM INT
 
+# gost socks5 : TCP + UDP (UDP ASSOCIATE and gost<->gost UDP-over-TCP).
+# udpBufferSize=65535 : QUIC datagrams ; notls=true : standard SOCKS5 negotiation
+GOST_OPTS="udp=true&udpBufferSize=65535&notls=true"
+
 if [ -n "${SOCKS_USER:-}" ]; then
-  microsocks -i 0.0.0.0 -p "$PORT" -u "$SOCKS_USER" -P "${SOCKS_PASSWORD:-}" "$@" &
+  gost -L "socks5://${SOCKS_USER}:${SOCKS_PASSWORD:-}@0.0.0.0:${PORT}?${GOST_OPTS}" &
 else
-  microsocks -i 0.0.0.0 -p "$PORT" "$@" &
+  gost -L "socks5://0.0.0.0:${PORT}?${GOST_OPTS}" &
 fi
 SOCKS_PID=$!
 
-echo "[entrypoint] SOCKS5 proxy listening on 0.0.0.0:$PORT"
+echo "[entrypoint] SOCKS5 proxy (TCP + UDP) listening on 0.0.0.0:$PORT"
 
 rc=0
 wait "$SOCKS_PID" || rc=$?

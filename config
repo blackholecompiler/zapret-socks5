@@ -34,13 +34,20 @@ NFQWS_TCP_PKT_OUT=$((6+$AUTOHOSTLIST_RETRANS_THRESHOLD))
 NFQWS_TCP_PKT_IN=3
 NFQWS_UDP_PKT_OUT=$((6+$AUTOHOSTLIST_RETRANS_THRESHOLD))
 NFQWS_UDP_PKT_IN=0
+# strategies below validated by blockcheck (ipv4, per host class):
+#   www.youtube.com         : tls12+tls13 winners -> multidisorder/multisplit family
+#   youtubei.googleapis.com : fake ttl=5 + fake-tls-mod (curl-verified tls1.2 AND tls1.3)
+#   rr*.googlevideo.com     : fake,fakedsplit + fake-tls 0x00000000/! (stream nodes)
+# http3 (QUIC) works for youtube.com/youtubei but NOT for stream nodes
+# (blockcheck: "nfqws not working") -> video streams ride TCP
 NFQWS_OPT="
 --filter-tcp=80 --methodeol --new
---filter-tcp=443 --hostlist-domains=googlevideo.com,youtubei.googleapis.com --dpi-desync=multisplit --dpi-desync-split-pos=10 --dpi-desync-split-seqovl=1 --new
+--filter-tcp=443 --hostlist-domains=youtubei.googleapis.com --dpi-desync=fake --dpi-desync-ttl=5 --dpi-desync-fake-tls-mod=rnd,dupsid,rndsni,padencap --new
+--filter-tcp=443 --hostlist-domains=googlevideo.com --dpi-desync=fake,fakedsplit --dpi-desync-ttl=5 --dpi-desync-split-pos=midsld --dpi-desync-fake-tls=0x00000000 --dpi-desync-fake-tls=! --dpi-desync-fake-tls-mod=rnd,rndsni,dupsid --new
 --filter-tcp=443 --hostlist-domains=updates.discord.com --dpi-desync=fakedsplit --dpi-desync-fooling=badseq --dpi-desync-split-pos=1 --new
---filter-tcp=443 --dpi-desync=multidisorder --dpi-desync-split-pos=1 --new
+--filter-tcp=443 --dpi-desync=multidisorder --dpi-desync-split-pos=1,midsld --new
 --filter-udp=50000-50099 --filter-l7=discord,stun --dpi-desync=fake --new
---filter-udp=443 --dpi-desync=fake --dpi-desync-repeats=6
+--filter-udp=443 --dpi-desync=fake --dpi-desync-fake-quic=/opt/zapret/files/fake/quic_initial_www_google_com.bin --dpi-desync-repeats=5
 "
 
 # do not filter by destination ipset : every proxied connection is inspected

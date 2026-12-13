@@ -3,28 +3,26 @@ ARG ALPINE_VERSION=3.22
 FROM alpine:${ALPINE_VERSION} AS build
 
 ARG ZAPRET_TAG=v72.13
-ARG MICROSOCKS_TAG=v1.0.5
+ARG GOST_VERSION=3.3.3
 ARG CURL_VERSION=8.24.0
 ARG TARGETPLATFORM
-
-RUN apk add --no-cache build-base
 
 WORKDIR /opt
 
 RUN case "$TARGETPLATFORM" in \
-      "linux/amd64") ZAPRET_ARCH=linux-x86_64; CURL_ARCH=x86_64 ;; \
-      "linux/arm64") ZAPRET_ARCH=linux-arm64;  CURL_ARCH=aarch64 ;; \
+      "linux/amd64") ZAPRET_ARCH=linux-x86_64; CURL_ARCH=x86_64; GOST_ARCH=amd64 ;; \
+      "linux/arm64") ZAPRET_ARCH=linux-arm64;  CURL_ARCH=aarch64; GOST_ARCH=arm64 ;; \
       *) echo "unsupported platform: $TARGETPLATFORM"; exit 1 ;; \
     esac && \
-    echo "$ZAPRET_ARCH" > /tmp/zapret_arch && echo "$CURL_ARCH" > /tmp/curl_arch
+    echo "$ZAPRET_ARCH" > /tmp/zapret_arch && \
+    echo "$CURL_ARCH" > /tmp/curl_arch && \
+    echo "$GOST_ARCH" > /tmp/gost_arch
 
 RUN wget -qO- "https://github.com/bol-van/zapret/releases/download/${ZAPRET_TAG}/zapret-${ZAPRET_TAG}.tar.gz" | tar xz && \
     mv zapret-* zapret-src
 
-RUN MS_DIR="microsocks-$(echo "$MICROSOCKS_TAG" | sed 's/^v//')" && \
-    wget -qO- "https://github.com/rofl0r/microsocks/archive/refs/tags/${MICROSOCKS_TAG}.tar.gz" | tar xz && \
-    make -C "$MS_DIR" && \
-    mv "$MS_DIR/microsocks" /opt/microsocks
+RUN wget -qO- "https://github.com/go-gost/gost/releases/download/v${GOST_VERSION}/gost_${GOST_VERSION}_linux_$(cat /tmp/gost_arch).tar.gz" | tar xz gost && \
+    chmod +x gost
 
 RUN wget -qO- "https://github.com/stunnel/static-curl/releases/download/${CURL_VERSION}/curl-linux-$(cat /tmp/curl_arch)-musl-${CURL_VERSION}.tar.xz" | tar -xJ && \
     mv curl /opt/curl && \
@@ -56,7 +54,7 @@ RUN apk add --no-cache ipset iptables ip6tables netcat-openbsd ca-certificates
 WORKDIR /opt
 
 COPY --from=build /opt/zapret-build /opt/zapret
-COPY --from=build /opt/microsocks /usr/local/bin/microsocks
+COPY --from=build /opt/gost /usr/local/bin/gost
 COPY --from=build /opt/curl /usr/local/bin/curl
 COPY config.default /opt/zapret/config.default
 COPY entrypoint.sh /opt/entrypoint.sh
