@@ -77,6 +77,26 @@ bundled wrapper which stops/restarts zapret around the test:
 docker compose exec zapret-socks5 blockcheck
 ```
 
+Long scans are best run detached in tmux (survives SSH disconnects):
+
+```sh
+tmux new -d -s zapret-scan 'docker compose exec zapret-socks5 blockcheck'
+tmux attach -t zapret-scan        # live output whenever you like
+```
+
+All output is also logged to `/opt/zapret/tmp/blockcheck.log`. There is no
+progress bar (the candidate list is hard-coded in blockcheck.sh and the scan
+adaptively skips tests), but winners are printed live as
+`!!!!! ... working strategy found ... !!!!!` and can be checked any time:
+
+```sh
+docker compose exec zapret-socks5 blockcheck-status   # winners + finished classes + active/idle
+docker compose exec zapret-socks5 tail -f /opt/zapret/tmp/blockcheck.log
+```
+
+Note: the wrapper keeps zapret stopped while the scan runs — the proxy still
+works, but without DPI bypass until the scan finishes and zapret restarts.
+
 ## Host requirements
 
 `cap_add: NET_ADMIN` is already in `docker-compose.yml`. The **host kernel**

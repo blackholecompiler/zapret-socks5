@@ -10,9 +10,9 @@ ARG TARGETPLATFORM
 WORKDIR /opt
 
 RUN case "$TARGETPLATFORM" in \
-      "linux/amd64") ZAPRET_ARCH=linux-x86_64; CURL_ARCH=x86_64; GOST_ARCH=amd64 ;; \
-      "linux/arm64") ZAPRET_ARCH=linux-arm64;  CURL_ARCH=aarch64; GOST_ARCH=arm64 ;; \
-      *) echo "unsupported platform: $TARGETPLATFORM"; exit 1 ;; \
+    "linux/amd64") ZAPRET_ARCH=linux-x86_64; CURL_ARCH=x86_64; GOST_ARCH=amd64 ;; \
+    "linux/arm64") ZAPRET_ARCH=linux-arm64;  CURL_ARCH=aarch64; GOST_ARCH=arm64 ;; \
+    *) echo "unsupported platform: $TARGETPLATFORM"; exit 1 ;; \
     esac && \
     echo "$ZAPRET_ARCH" > /tmp/zapret_arch && \
     echo "$CURL_ARCH" > /tmp/curl_arch && \
@@ -40,8 +40,8 @@ RUN ZAPRET_ARCH=$(cat /tmp/zapret_arch) && \
     chmod +x zapret-build/nfq/nfqws zapret-build/tpws/tpws zapret-build/ip2net/ip2net zapret-build/mdig/mdig
 
 RUN cp -a zapret-src/common zapret-src/ipset zapret-src/files zapret-src/tmp \
-          zapret-src/blockcheck.sh zapret-src/config.default \
-          zapret-build/ && \
+    zapret-src/blockcheck.sh zapret-src/config.default \
+    zapret-build/ && \
     cp -a zapret-src/init.d zapret-build/init.d && \
     cd zapret-build/init.d && \
     find . -mindepth 1 -maxdepth 1 -type d ! -name sysv ! -name "custom.d.examples.*" -exec rm -rf {} + && \
@@ -59,9 +59,11 @@ COPY --from=build /opt/curl /usr/local/bin/curl
 COPY config.default /opt/zapret/config.default
 COPY entrypoint.sh /opt/entrypoint.sh
 COPY blockcheck /opt/blockcheck
+COPY blockcheck-status /opt/blockcheck-status
 
-RUN chmod +x /opt/entrypoint.sh /opt/blockcheck /opt/zapret/init.d/sysv/zapret && \
-    ln -s /opt/blockcheck /usr/local/bin/blockcheck
+RUN chmod +x /opt/entrypoint.sh /opt/blockcheck /opt/blockcheck-status /opt/zapret/init.d/sysv/zapret && \
+    ln -s /opt/blockcheck /usr/local/bin/blockcheck && \
+    ln -s /opt/blockcheck-status /usr/local/bin/blockcheck-status
 
 EXPOSE 1080
 

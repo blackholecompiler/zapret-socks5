@@ -3,13 +3,19 @@
 # blockcheck.sh requires all DPI bypass processes to be stopped,
 # so stop zapret before testing and restore it afterwards.
 # usage : docker compose exec zapret-socks5 blockcheck [blockcheck args]
+#
+# output is also written to /opt/zapret/tmp/blockcheck.log, so the scan can
+# run detached or inside tmux and be watched later with blockcheck-status
 
 ZAPRET=/opt/zapret
+LOG="$ZAPRET/tmp/blockcheck.log"
 
 echo "[blockcheck] stopping zapret ..."
 "$ZAPRET/init.d/sysv/zapret" stop || true
 
-"$ZAPRET/blockcheck.sh" "$@"
+echo "[blockcheck] logging to $LOG (watch: blockcheck-status)"
+set -o pipefail 2>/dev/null
+"$ZAPRET/blockcheck.sh" "$@" 2>&1 | tee "$LOG"
 rc=$?
 
 echo "[blockcheck] restarting zapret ..."
