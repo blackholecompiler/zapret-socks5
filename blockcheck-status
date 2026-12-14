@@ -3,7 +3,7 @@
 # show progress of a blockcheck scan started with the blockcheck wrapper
 # usage : docker compose exec zapret-socks5 blockcheck-status
 
-LOG=/opt/zapret/tmp/blockcheck.log
+LOG=/opt/zapret2/tmp/blockcheck2.log
 
 [ -f "$LOG" ] || { echo "no scan log at $LOG - start one with : blockcheck"; exit 1; }
 

@@ -1,60 +1,28 @@
-# zapret config for the docker SOCKS5 use case
-# based on vernette/ss-zapret tuning, adapted for nfqws-only operation
-# reference : /opt/zapret/config.default (upstream) and
-#             /opt/zapret/init.d/custom.d.examples.linux (extra strategies)
-
-FWTYPE=iptables
-
+FWTYPE=nftables
 SET_MAXELEM=522288
-
 IPSET_OPT="hashsize 262144 maxelem $SET_MAXELEM"
-
-IP2NET_OPT4="--prefix-length=22-30 --v4-threshold=3/4"
-IP2NET_OPT6="--prefix-length=56-64 --v6-threshold=5"
-
 AUTOHOSTLIST_RETRANS_THRESHOLD=3
 AUTOHOSTLIST_FAIL_THRESHOLD=3
 AUTOHOSTLIST_FAIL_TIME=60
 AUTOHOSTLIST_DEBUGLOG=0
 
-MDIG_THREADS=30
+NFQWS2_ENABLE=1
+NFQWS2_PORTS_TCP=80,443
+NFQWS2_PORTS_UDP=443
+NFQWS2_TCP_PKT_OUT=9
+NFQWS2_TCP_PKT_IN=3
+NFQWS2_UDP_PKT_OUT=9
+NFQWS2_UDP_PKT_IN=0
 
-GZIP_LISTS=1
-
-DESYNC_MARK=0x40000000
-DESYNC_MARK_POSTNAT=0x20000000
-
-# tpws is included in the image only to satisfy blockcheck.sh checks
-TPWS_ENABLE=0
-
-NFQWS_ENABLE=1
-NFQWS_PORTS_TCP=80,443
-NFQWS_PORTS_UDP=443,50000-50099
-NFQWS_TCP_PKT_OUT=$((6+$AUTOHOSTLIST_RETRANS_THRESHOLD))
-NFQWS_TCP_PKT_IN=3
-NFQWS_UDP_PKT_OUT=$((6+$AUTOHOSTLIST_RETRANS_THRESHOLD))
-NFQWS_UDP_PKT_IN=0
-# strategies below validated by blockcheck (ipv4, per host class):
-#   www.youtube.com         : tls12+tls13 winners -> multidisorder/multisplit family
-#   youtubei.googleapis.com : fake ttl=5 + fake-tls-mod (curl-verified tls1.2 AND tls1.3)
-#   rr*.googlevideo.com     : fake,fakedsplit + fake-tls 0x00000000/! (stream nodes)
-# http3 (QUIC) works for youtube.com/youtubei but NOT for stream nodes
-# (blockcheck: "nfqws not working") -> video streams ride TCP
-NFQWS_OPT="
---filter-tcp=80 --methodeol --new
---filter-tcp=443 --hostlist-domains=youtubei.googleapis.com --dpi-desync=fake --dpi-desync-ttl=5 --dpi-desync-fake-tls-mod=rnd,dupsid,rndsni,padencap --new
---filter-tcp=443 --hostlist-domains=googlevideo.com --dpi-desync=fake,fakedsplit --dpi-desync-ttl=5 --dpi-desync-split-pos=midsld --dpi-desync-fake-tls=0x00000000 --dpi-desync-fake-tls=! --dpi-desync-fake-tls-mod=rnd,rndsni,dupsid --new
---filter-tcp=443 --hostlist-domains=updates.discord.com --dpi-desync=fakedsplit --dpi-desync-fooling=badseq --dpi-desync-split-pos=1 --new
---filter-tcp=443 --dpi-desync=multidisorder --dpi-desync-split-pos=1,midsld --new
---filter-udp=50000-50099 --filter-l7=discord,stun --dpi-desync=fake --new
---filter-udp=443 --dpi-desync=fake --dpi-desync-fake-quic=/opt/zapret/files/fake/quic_initial_www_google_com.bin --dpi-desync-repeats=5
+NFQWS2_OPT="
+--lua-init=@/opt/zapret2/lua/zapret-lib.lua
+--lua-init=@/opt/zapret2/lua/zapret-antidpi.lua
+--filter-tcp=80 --filter-l7=http --lua-desync=fake:blob=fake_default_http:ip_autottl=-2,3-20 --lua-desync=multisplit:pos=method+2 --new
+--filter-tcp=443 --filter-l7=tls --lua-desync=fake:blob=fake_default_tls:repeats=6:ip_autottl=-2,3-20 --lua-desync=multidisorder:pos=1,midsld --new
+--filter-udp=443 --filter-l7=quic --lua-desync=fake:blob=fake_default_quic:repeats=6
 "
 
-# do not filter by destination ipset : every proxied connection is inspected
+# Only apply to outbound container traffic (ignore loopback/inbound proxy traffic)
 MODE_FILTER=none
-
-FLOWOFFLOAD=donttouch
-
 INIT_APPLY_FW=1
-
 DISABLE_IPV6=1

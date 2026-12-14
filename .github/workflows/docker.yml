@@ -4,13 +4,13 @@ on:
   push:
     branches: [master, main]
   schedule:
-    # daily poll for new bol-van/zapret releases (GHA cannot be event-triggered
+    # daily poll for new bol-van/zapret2 releases (GHA cannot be event-triggered
     # by another repository; the build is skipped if the tag is already published)
     - cron: "17 5 * * *"
   workflow_dispatch:
     inputs:
-      zapret_tag:
-        description: "zapret release tag to build (empty = latest)"
+      ZAPRET2_TAG:
+        description: "zapret2 release tag to build (empty = latest)"
         required: false
         default: ""
 
@@ -26,25 +26,25 @@ jobs:
   resolve:
     runs-on: ubuntu-latest
     outputs:
-      zapret_tag: ${{ steps.resolve.outputs.zapret_tag }}
+      ZAPRET2_TAG: ${{ steps.resolve.outputs.ZAPRET2_TAG }}
       image: ${{ steps.resolve.outputs.image }}
       should_build: ${{ steps.resolve.outputs.should_build }}
     steps:
-      - name: resolve newest zapret release
+      - name: resolve newest zapret2 release
         id: resolve
         env:
           GH_TOKEN: ${{ github.token }}
-          REQUESTED_TAG: ${{ github.event.inputs.zapret_tag }}
+          REQUESTED_TAG: ${{ github.event.inputs.ZAPRET2_TAG }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
           set -e
           TAG="$REQUESTED_TAG"
           if [ -z "$TAG" ]; then
             TAG=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
-              https://api.github.com/repos/bol-van/zapret/releases/latest | jq -r .tag_name)
+              https://api.github.com/repos/bol-van/zapret2/releases/latest | jq -r .tag_name)
           fi
-          echo "resolved zapret tag: $TAG"
-          echo "zapret_tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "resolved zapret2 tag: $TAG"
+          echo "ZAPRET2_TAG=$TAG" >> "$GITHUB_OUTPUT"
 
           IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
@@ -75,7 +75,7 @@ jobs:
           load: true
           tags: zapret-socks5:test
           build-args: |
-            ZAPRET_TAG=${{ needs.resolve.outputs.zapret_tag }}
+            ZAPRET2_TAG=${{ needs.resolve.outputs.ZAPRET2_TAG }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -83,6 +83,7 @@ jobs:
         run: |
           sh -n entrypoint.sh
           sh -n blockcheck
+          sh -n blockcheck-status
           sh -c '. ./config.default && echo "config.default OK"'
           sh -c '. ./config && echo "config OK"'
 
@@ -100,12 +101,12 @@ jobs:
           docker exec test nc -z 127.0.0.1 1080
 
           # blockcheck prerequisites : all three binaries must exist and be
-          # executable (regression test for the ss-zapret missing-tpws bug)
-          docker exec test sh -c 'test -x /opt/zapret/nfq/nfqws && test -x /opt/zapret/tpws/tpws && test -x /opt/zapret/mdig/mdig'
+          # executable (regression test for the ss-zapret2 missing-tpws bug)
+          docker exec test sh -c 'test -x /opt/zapret2/nfq2/nfqws2 && test -x /opt/zapret2/mdig/mdig && test -f /opt/zapret2/lua/zapret-lib.lua && test -f /opt/zapret2/lua/zapret-antidpi.lua'
 
           # nfqws daemon running, NFQUEUE firewall rule applied
-          docker exec test sh -c 'pidof nfqws'
-          docker exec test iptables-save | grep -qi nfqueue
+          docker exec test sh -c 'pidof nfqws2'
+          docker exec test nft list ruleset | grep -qi 'queue'
 
           # traffic through the SOCKS5 proxy
           curl -fsS --max-time 30 --socks5-hostname 127.0.0.1:1080 https://example.com -o /dev/null
@@ -185,12 +186,12 @@ jobs:
           push: true
           provenance: false
           tags: |
-            ${{ needs.resolve.outputs.image }}:${{ needs.resolve.outputs.zapret_tag }}
+            ${{ needs.resolve.outputs.image }}:${{ needs.resolve.outputs.ZAPRET2_TAG }}
             ${{ needs.resolve.outputs.image }}:latest
           build-args: |
-            ZAPRET_TAG=${{ needs.resolve.outputs.zapret_tag }}
+            ZAPRET2_TAG=${{ needs.resolve.outputs.ZAPRET2_TAG }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.description=SOCKS5 proxy with zapret DPI bypass
+            org.opencontainers.image.description=SOCKS5 proxy with zapret2 DPI bypass
           cache-from: type=gha
           cache-to: type=gha,mode=max
