@@ -12,6 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     iproute2 \
     dnsutils \
     netcat-openbsd \
+    bsdextrautils \
     && rm -rf /var/lib/apt/lists/*
 
 # Install zapret2 (nfqws2, mdig, ip2net, lua scripts, init.d, ipset, blockcheck2)
