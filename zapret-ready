@@ -1,0 +1,17 @@
+#!/bin/sh
+# An exclusive lock means blockcheck has intentionally suspended zapret2.
+# Hold a shared lock for the entire check to avoid racing a new scan.
+exec 9>/run/blockcheck.lock
+flock -sn -E 42 9
+case $? in
+    0) ;;
+    42) exit 0 ;;
+    *) exit 1 ;;
+esac
+
+pgrep -x nfqws2 >/dev/null || exit 1
+# Some kernels omit CONFIG_PROC_FS support for the queue statistics.
+if [ -r /proc/net/netfilter/nfnetlink_queue ]; then
+    grep -q '[0-9]' /proc/net/netfilter/nfnetlink_queue || exit 1
+fi
+nft list ruleset | grep -Eq '(^|[[:space:]])queue[[:space:]]'

@@ -4,19 +4,29 @@ import threading
 PAYLOAD = b"zapret-socks5 udp check"
 
 
-def echo():
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    s.bind(("0.0.0.0", 9999))
+def echo(server):
     while True:
-        d, a = s.recvfrom(65535)
-        s.sendto(d.upper(), a)
+        data, address = server.recvfrom(65535)
+        server.sendto(data.upper(), address)
 
 
-threading.Thread(target=echo, daemon=True).start()
+# Bind synchronously so a port conflict fails the test immediately.
+server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+server.bind(("0.0.0.0", 9999))
+threading.Thread(target=echo, args=(server,), daemon=True).start()
 
-c = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-c.settimeout(10)
-c.sendto(PAYLOAD, ("127.0.0.1", 15353))
-d, _ = c.recvfrom(65535)
-assert d == PAYLOAD.upper(), f"unexpected reply {d!r}"
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
+    client.settimeout(1)
+    for _ in range(10):
+        client.sendto(PAYLOAD, ("127.0.0.1", 15353))
+        try:
+            reply, _ = client.recvfrom(65535)
+        except TimeoutError:
+            continue
+        if reply != PAYLOAD.upper():
+            raise AssertionError(f"unexpected reply {reply!r}")
+        break
+    else:
+        raise TimeoutError("no response from gost UDP relay")
+
 print("UDP relay over TCP: PASS")

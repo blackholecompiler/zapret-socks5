@@ -4,8 +4,6 @@ on:
   push:
     branches: [master, main]
   schedule:
-    # daily poll for new bol-van/zapret2 releases (GHA cannot be event-triggered
-    # by another repository; the build is skipped if the tag is already published)
     - cron: "17 5 * * *"
   workflow_dispatch:
     inputs:
@@ -16,7 +14,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
   group: docker-${{ github.ref }}
@@ -25,160 +22,112 @@ concurrency:
 jobs:
   resolve:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
     outputs:
-      ZAPRET2_TAG: ${{ steps.resolve.outputs.ZAPRET2_TAG }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      sha256: ${{ steps.resolve.outputs.sha256 }}
       image: ${{ steps.resolve.outputs.image }}
       should_build: ${{ steps.resolve.outputs.should_build }}
     steps:
-      - name: resolve newest zapret2 release
+      - name: Resolve release and archive checksum
         id: resolve
         env:
           GH_TOKEN: ${{ github.token }}
-          REQUESTED_TAG: ${{ github.event.inputs.ZAPRET2_TAG }}
-          EVENT_NAME: ${{ github.event_name }}
+          REQUESTED_TAG: ${{ inputs.ZAPRET2_TAG }}
+        shell: bash
         run: |
-          set -e
-          TAG="$REQUESTED_TAG"
-          if [ -z "$TAG" ]; then
-            TAG=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
-              https://api.github.com/repos/bol-van/zapret2/releases/latest | jq -r .tag_name)
+          endpoint=latest
+          if [[ -n "$REQUESTED_TAG" ]]; then
+            [[ "$REQUESTED_TAG" =~ ^v[0-9][a-zA-Z0-9._-]*$ ]]
+            endpoint="tags/$REQUESTED_TAG"
           fi
-          echo "resolved zapret2 tag: $TAG"
-          echo "ZAPRET2_TAG=$TAG" >> "$GITHUB_OUTPUT"
-
-          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
-          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
-
-          SHOULD_BUILD=true
-          if [ "$EVENT_NAME" = "schedule" ]; then
-            docker login ghcr.io -u "$GITHUB_ACTOR" -p "$GH_TOKEN" >/dev/null
-            if docker buildx imagetools inspect "$IMAGE:$TAG" >/dev/null 2>&1; then
-              SHOULD_BUILD=false
-              echo "$IMAGE:$TAG already published, skipping build"
+          release=$(gh api "repos/bol-van/zapret2/releases/$endpoint")
+          tag=$(jq -er .tag_name <<< "$release")
+          [[ "$tag" =~ ^v[0-9][a-zA-Z0-9._-]*$ ]]
+          digest=$(jq -er --arg name "zapret2-$tag.tar.gz" \
+            '.assets[] | select(.name == $name) | .digest' <<< "$release")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "Resolved $tag $digest"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          should_build=true
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+            if docker buildx imagetools inspect "$image:$tag" >/dev/null 2>&1; then
+              echo "$image:$tag already published"
+              should_build=false
             fi
           fi
-          echo "should_build=$SHOULD_BUILD" >> "$GITHUB_OUTPUT"
+          {
+            echo "tag=$tag"
+            echo "sha256=${digest#sha256:}"
+            echo "image=$image"
+            echo "should_build=$should_build"
+          } >> "$GITHUB_OUTPUT"
 
   test:
     needs: resolve
     if: needs.resolve.outputs.should_build == 'true'
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: Check shell syntax and Compose configuration
+        run: |
+          for script in entrypoint.sh blockcheck-status zapret-ready config config.default; do
+            sh -n "$script"
+          done
+          bash -n blockcheck
+          bash -n .github/scripts/smoke.sh
+          sh -ec '. ./config.default'
+          sh -ec '. ./config'
+          docker compose config --quiet
 
       - uses: docker/setup-buildx-action@v3
-
-      - name: build image (amd64)
+      - name: Build native image
         uses: docker/build-push-action@v6
         with:
           context: .
           load: true
           tags: zapret-socks5:test
           build-args: |
-            ZAPRET2_TAG=${{ needs.resolve.outputs.ZAPRET2_TAG }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+            ZAPRET2_TAG=${{ needs.resolve.outputs.tag }}
+            ZAPRET2_SHA256=${{ needs.resolve.outputs.sha256 }}
+          cache-from: type=gha,scope=${{ matrix.arch }}
+          cache-to: type=gha,scope=${{ matrix.arch }},mode=max
 
-      - name: shell syntax checks
-        run: |
-          sh -n entrypoint.sh
-          sh -n blockcheck
-          sh -n blockcheck-status
-          sh -c '. ./config.default && echo "config.default OK"'
-          sh -c '. ./config && echo "config OK"'
+      - name: Load netfilter modules on GitHub runner
+        run: sudo modprobe -a nf_tables nfnetlink_queue nft_queue
 
-      - name: load netfilter kernel modules
-        run: sudo modprobe nfnetlink_queue xt_NFQUEUE nft_queue ip_set iptable_filter 2>/dev/null || true
-
-      - name: smoke test (open proxy)
-        run: |
-          set -e
-          docker run -d --name test --cap-add NET_ADMIN -p 127.0.0.1:1080:1080 zapret-socks5:test
-          for i in $(seq 1 30); do
-            docker exec test nc -z 127.0.0.1 1080 && break
-            sleep 1
-          done
-          docker exec test nc -z 127.0.0.1 1080
-
-          # blockcheck prerequisites : all three binaries must exist and be
-          # executable (regression test for the ss-zapret2 missing-tpws bug)
-          docker exec test sh -c 'test -x /opt/zapret2/nfq2/nfqws2 && test -x /opt/zapret2/mdig/mdig && test -f /opt/zapret2/lua/zapret-lib.lua && test -f /opt/zapret2/lua/zapret-antidpi.lua'
-
-          # nfqws daemon running, NFQUEUE firewall rule applied
-          docker exec test sh -c 'pidof nfqws2'
-          docker exec test nft list ruleset | grep -qi 'queue'
-
-          # traffic through the SOCKS5 proxy
-          curl -fsS --max-time 30 --socks5-hostname 127.0.0.1:1080 https://example.com -o /dev/null
-          curl -fsS --max-time 30 --socks5-hostname 127.0.0.1:1080 http://example.com -o /dev/null
-
-          docker rm -f test
-
-      - name: smoke test (auth)
-        run: |
-          set -e
-          docker run -d --name test-auth --cap-add NET_ADMIN \
-            -e SOCKS_USER=user -e SOCKS_PASSWORD=pass \
-            -p 127.0.0.1:1081:1080 zapret-socks5:test
-          for i in $(seq 1 30); do
-            docker exec test-auth nc -z 127.0.0.1 1080 && break
-            sleep 1
-          done
-          docker exec test-auth nc -z 127.0.0.1 1080
-
-          curl -fsS --max-time 30 --socks5 user:pass@127.0.0.1:1081 https://example.com -o /dev/null
-          if curl -fsS --max-time 15 --socks5 wrong:creds@127.0.0.1:1081 https://example.com -o /dev/null 2>/dev/null; then
-            echo "bad credentials were accepted"; exit 1
-          fi
-
-          docker rm -f test-auth
-
-      - name: smoke test (UDP relay over TCP)
-        run: |
-          set -e
-          docker run -d --name test-udp --cap-add NET_ADMIN -p 127.0.0.1:1082:1080 zapret-socks5:test
-          for i in $(seq 1 30); do
-            docker exec test-udp nc -z 127.0.0.1 1080 && break
-            sleep 1
-          done
-          docker exec test-udp nc -z 127.0.0.1 1080
-
-          # gost client relays local UDP 15353 over the SOCKS5 TCP connection
-          # to the container, which sends it to the echo server on this host
-          GW=$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')
-          curl -fsSL -o gost.tgz "https://github.com/go-gost/gost/releases/download/v3.3.3/gost_3.3.3_linux_amd64.tar.gz"
-          tar xzf gost.tgz gost
-          ./gost -L "udp://127.0.0.1:15353/${GW}:9999" -F "socks5://127.0.0.1:1082" >/dev/null 2>&1 &
-          GOST_PID=$!
-          sleep 1
-          python3 .github/scripts/udp_check.py
-          kill $GOST_PID
-
-          docker rm -f test-udp
-
-      - name: container logs
-        if: failure()
-        run: |
-          docker logs test 2>&1 || true
-          docker logs test-auth 2>&1 || true
+      - name: Exercise proxy, scanner and supervision
+        run: bash .github/scripts/smoke.sh
 
   publish:
     needs: [resolve, test]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
-
       - uses: docker/setup-qemu-action@v3
-
       - uses: docker/setup-buildx-action@v3
-
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: build and push (amd64 + arm64)
+      - name: Build and push both platforms
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -186,12 +135,14 @@ jobs:
           push: true
           provenance: false
           tags: |
-            ${{ needs.resolve.outputs.image }}:${{ needs.resolve.outputs.ZAPRET2_TAG }}
+            ${{ needs.resolve.outputs.image }}:${{ needs.resolve.outputs.tag }}
             ${{ needs.resolve.outputs.image }}:latest
           build-args: |
-            ZAPRET2_TAG=${{ needs.resolve.outputs.ZAPRET2_TAG }}
+            ZAPRET2_TAG=${{ needs.resolve.outputs.tag }}
+            ZAPRET2_SHA256=${{ needs.resolve.outputs.sha256 }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.description=SOCKS5 proxy with zapret2 DPI bypass
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: |
+            type=gha,scope=amd64
+            type=gha,scope=arm64

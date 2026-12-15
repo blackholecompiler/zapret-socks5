@@ -11,13 +11,11 @@ services:
     ports:
       - "127.0.0.1:${SOCKS_PORT:-1080}:${SOCKS_PORT:-1080}"
     volumes:
-      - ./config:/opt/zapret2/config
+      - type: bind
+        source: ./config
+        target: /opt/zapret2/config
+        bind:
+          create_host_path: false
       - ./scripts/custom.d:/opt/zapret2/init.d/sysv/custom.d
-    healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 $$SOCKS_PORT || exit 1"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 5s
     cap_add:
       - NET_ADMIN

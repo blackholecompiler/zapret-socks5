@@ -1,18 +1,50 @@
-#!/usr/bin/env bash
-set -euo pipefail
+#!/bin/bash
+set -eu
 
-ZAPRET_DIR="/opt/zapret2"
-LOG_FILE="${ZAPRET_DIR}/tmp/blockcheck2.log"
-mkdir -p "${ZAPRET_DIR}/tmp"
+cd /opt/zapret2
+mkdir -p tmp
+exec 9>/run/blockcheck.lock
+flock -w 2 9 || { echo "Another blockcheck is running." >&2; exit 1; }
+scan=
 
 cleanup() {
+    local rc=$?
+    trap - EXIT
+    trap ':' HUP INT TERM
+    if [[ -n ${scan:-} ]]; then
+        kill -TERM "$scan" 2>/dev/null || true
+        wait "$scan" || true
+    fi
     echo "Restarting zapret2..."
-    "${ZAPRET_DIR}/init.d/sysv/zapret2" start
+    # Keep daemon diagnostics in docker logs and close the scan lock in children.
+    ./init.d/sysv/zapret2 start 9>&- 2>/proc/1/fd/2 || rc=1
+    exit "$rc"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 echo "Stopping zapret2 for clean scan..."
-"${ZAPRET_DIR}/init.d/sysv/zapret2" stop || true
+./init.d/sysv/zapret2 stop 9>&-
+for _ in {1..20}; do
+    pgrep -x nfqws2 >/dev/null || break
+    sleep 0.1
+done
+if pgrep -x nfqws2 >/dev/null; then
+    echo "nfqws2 still running, aborting scan." >&2
+    exit 1
+fi
 
-cd "${ZAPRET_DIR}"
-./blockcheck2.sh "$@" | tee "${LOG_FILE}"
+# Preserve interactive input while waiting for the scanner and logger separately.
+exec 3> >(tee tmp/blockcheck2.log 9>&-)
+logger=$!
+exec 4<&0
+./blockcheck2.sh "$@" <&4 >&3 2>&1 3>&- 4>&- 9>&- &
+scan=$!
+exec 3>&- 4<&-
+rc=0
+wait "$scan" || rc=$?
+scan=
+wait "$logger" || rc=1
+exit "$rc"

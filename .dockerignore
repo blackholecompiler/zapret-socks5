@@ -1,0 +1,7 @@
+*
+!Dockerfile
+!config.default
+!entrypoint.sh
+!blockcheck
+!blockcheck-status
+!zapret-ready

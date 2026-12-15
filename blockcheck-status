@@ -1,33 +1,26 @@
 #!/bin/sh
-
-# show progress of a blockcheck scan started with the blockcheck wrapper
-# usage : docker compose exec zapret-socks5 blockcheck-status
-
 LOG=/opt/zapret2/tmp/blockcheck2.log
 
-[ -f "$LOG" ] || { echo "no scan log at $LOG - start one with : blockcheck"; exit 1; }
-
-NOW=$(date +%s)
-LAST=$(stat -c %Y "$LOG")
-AGE=$((NOW - LAST))
+if flock -sn /run/blockcheck.lock true; then
+  echo "state       : idle"
+else
+  echo "state       : active"
+fi
+[ -f "$LOG" ] || { echo "no scan log at $LOG"; exit 1; }
 
 echo "log         : $LOG"
-if [ "$AGE" -gt 120 ]; then
-  echo "state       : idle (last write ${AGE}s ago) - scan finished or stalled"
-else
-  echo "state       : active (last write ${AGE}s ago)"
-fi
-
 echo "winners     :"
-if grep -q 'working strategy found' "$LOG"; then
-  grep 'working strategy found' "$LOG" | sed 's/^!!!!! //; s/ !!!!!$//; s/^/  /'
-else
-  echo "  (none yet)"
-fi
-
-DONE=$(grep -c 'strategy for' "$LOG")
-echo "classes done: $DONE"
-grep 'strategy for' "$LOG" | sed 's/^/  /'
-
+awk '
+  /^!!!!! .*working strategy found for / {
+    sub(/^!!!!! /, ""); sub(/ !!!!!$/, "")
+    print "  " $0
+    wins++
+  }
+  / strategy for ipv[46] .* not found$/ { misses++ }
+  END {
+    if (!wins) print "  (none yet)"
+    print "classes done: " wins + misses
+  }
+' "$LOG"
 echo "--- tail ---"
 tail -n 8 "$LOG"
