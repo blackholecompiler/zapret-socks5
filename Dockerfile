@@ -55,5 +55,5 @@ COPY --chmod=755 blockcheck blockcheck-status zapret-ready /usr/local/bin/
 
 EXPOSE 1080/tcp
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD nc -z 127.0.0.1 "${SOCKS_PORT:-1080}" && zapret-ready
+    CMD ss -H -ltn "sport = :${SOCKS_PORT:-1080}" | grep -q LISTEN && zapret-ready
 ENTRYPOINT ["/usr/bin/tini", "--", "/entrypoint.sh"]

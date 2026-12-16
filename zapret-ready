@@ -14,4 +14,5 @@ pgrep -x nfqws2 >/dev/null || exit 1
 if [ -r /proc/net/netfilter/nfnetlink_queue ]; then
     grep -q '[0-9]' /proc/net/netfilter/nfnetlink_queue || exit 1
 fi
-nft list ruleset | grep -Eq '(^|[[:space:]])queue[[:space:]]'
+# Avoid decoding Docker's unrelated iptables-nft NAT rules on every poll.
+nft -t list table inet "${ZAPRET_NFT_TABLE:-zapret2}" | grep -Eq '(^|[[:space:]])queue[[:space:]]'

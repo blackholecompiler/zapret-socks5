@@ -20,7 +20,7 @@ trap cleanup EXIT
 
 ready() {
   for i in {1..30}; do
-    if docker exec "$1" nc -z 127.0.0.1 1080 && docker exec "$1" zapret-ready; then
+    if docker exec "$1" ss -H -ltn 'sport = :1080' | grep -q LISTEN && docker exec "$1" zapret-ready; then
       return 0
     fi
     sleep 1
@@ -97,6 +97,8 @@ for scheme in http https; do
   echo "$scheme queue sequence: $before -> $after"
   (( after > before ))
 done
+# Exercise local DNS resolution and TLS 1.3, as used by curl --socks5.
+curl -fsSI --max-time 30 --tlsv1.3 --socks5 127.0.0.1:1080 https://example.com -o /dev/null
 echo '::endgroup::'
 
 echo '::group::UDP over TCP through the published SOCKS port'
